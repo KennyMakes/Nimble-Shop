@@ -58,8 +58,18 @@ async function resetShopStock(entryOrPageId) {
   }
   return executeResetAllStockTransaction(journalEntry);
 }
+function inspectCurrency(actorId) {
+  const actor = getShopEligibleActors(game.user).find(candidate => candidate.id === actorId);
+  if (!actor) return { ok: false, actorId, reason: "No eligible world actor with this ID" };
+  return {
+    ok: actorHasShopCurrency(actor), actorId: actor.id, actorName: actor.name, actorUuid: actor.uuid,
+    raw: { gp: actor.system?.currency?.gp, sp: actor.system?.currency?.sp, cp: actor.system?.currency?.cp },
+    balance: actorHasShopCurrency(actor) ? actorFundsToGpSp(actor) : null,
+    totalSp: actorHasShopCurrency(actor) ? actorFundsToSp(actor) : null
+  };
+}
 function createShopApi() {
-  return { openShop, openShopEditor, executeBuyFromEntry, executeSellFromEntry, resetShopStock };
+  return { openShop, openShopEditor, executeBuyFromEntry, executeSellFromEntry, resetShopStock, inspectCurrency };
 }
 var SHOP_SOCKET_CHANNEL = `module.${SHOP_MODULE_ID}`;
 var SHOP_SOCKET_PENDING = /* @__PURE__ */ new Map();

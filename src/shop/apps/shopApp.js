@@ -192,8 +192,8 @@ function getStockBadgeMarkup(entry) {
   }
   return badges.join("");
 }
-const { HandlebarsApplicationMixin } = foundry.applications.api;
-var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applications.sheets.journal.JournalEntrySheet) {
+const { HandlebarsApplicationMixin, DocumentSheetV2 } = foundry.applications.api;
+var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(DocumentSheetV2) {
   static DEFAULT_OPTIONS = foundry.utils.mergeObject(foundry.utils.deepClone(super.DEFAULT_OPTIONS), {
     id: "nimble-shop-entry-sheet",
     tag: "section",
@@ -204,7 +204,8 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
   static PARTS = {
     main: {
       root: true,
-      template: "modules/nimble-shop/templates/shop-entry-sheet.hbs"
+      template: "modules/nimble-shop/templates/shop-entry-sheet.hbs",
+      scrollable: ['[data-region="list"]', '[data-region="detail"]']
     }
   };
   journalEntry;
@@ -214,9 +215,13 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
   _listScrollTop = 0;
   _detailScrollTop = 0;
   constructor(journalEntryOrOptions, options = {}, actorId) {
-    const entry = journalEntryOrOptions instanceof JournalEntry ? journalEntryOrOptions : journalEntryOrOptions?.document instanceof JournalEntry ? journalEntryOrOptions.document : null;
-    const appOptions = journalEntryOrOptions instanceof JournalEntry ? options : journalEntryOrOptions ?? {};
-    const sheetOptions = foundry.utils.mergeObject(foundry.utils.deepClone(appOptions), { document: entry ?? void 0 });
+    const entry = journalEntryOrOptions instanceof foundry.documents.JournalEntry ? journalEntryOrOptions : journalEntryOrOptions?.document instanceof foundry.documents.JournalEntry ? journalEntryOrOptions.document : null;
+    const appOptions = journalEntryOrOptions instanceof foundry.documents.JournalEntry ? options : journalEntryOrOptions ?? {};
+    // Foundry V14 Documents contain read-only collection properties (for example JournalEntry.pages).
+    // Never deep-merge an ApplicationV2 options object which contains a Document: mergeObject will
+    // recursively descend into the Document and attempt to assign those read-only properties.
+    // A shallow options copy is the correct DocumentSheetV2 constructor shape.
+    const sheetOptions = { ...(appOptions ?? {}), document: entry ?? appOptions?.document ?? null };
     super(sheetOptions);
     if (!entry) throw new Error(`${SHOP_MODULE_ID} | ShopApp requires a JournalEntry.`);
     this.journalEntry = entry;
@@ -226,7 +231,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
       shopId: entry.name?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || entry.id,
       shopName: entry.name || "New Shop"
     }));
-    const resolvedActor = actorId ? getActorById(actorId) : resolveEligibleActorForUser(game.user);
+    const resolvedActor = resolveEligibleActorForUser(game.user, actorId);
     this.state = {
       mode: this.shopData.ui.defaultTab,
       selectedActorId: resolvedActor?.id ?? null,
@@ -245,7 +250,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     if (latest) this.shopData = foundry.utils.deepClone(latest);
   }
   get selectedActor() {
-    return getActorById(this.state.selectedActorId);
+    return getShopEligibleActors(game.user).find(actor => actor.id === this.state.selectedActorId) ?? null;
   }
   get selectedStockEntry() {
     if (!this.state.selectedStockEntryId) return null;
@@ -264,6 +269,10 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     return this.selectedSellItem ? resolveSellTotals(this.selectedSellItem, this.state.sellQuantity, this.shopData) : null;
   }
   normalizeState() {
+    if (!this.selectedActor) {
+      this.state.selectedActorId = resolveEligibleActorForUser(game.user)?.id ?? null;
+      this.state.selectedActorItemId = null;
+    }
     const actor = this.selectedActor;
     const hiddenAllowed = canActorSeeHiddenStock(this.shopData, actor);
     const ordersAllowed = !!this.shopData?.specialInventory?.specialOrdersEnabled;
@@ -294,14 +303,14 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     await this.refreshShopData();
     this.normalizeState();
     const actor = this.selectedActor;
-    const funds = actor ? actorFundsToGpSp(actor) : { gp: 0, sp: 0 };
+    const funds = actorHasShopCurrency(actor) ? actorFundsToGpSp(actor) : null;
     const storefrontEntries = sortStockEntries(getStorefrontEntries(this.shopData, this.state.storefrontSection ?? "standard", actor, this.state.categoryFilter, this.state.searchText), this.state.sortMode, this.shopData);
     const sellableItems = actor ? sortSellableItems(getActorSellableItemsFiltered(actor, this.state.categoryFilter, this.state.searchText), this.state.sortMode, this.shopData) : [];
     const allStorefrontEntries = getStorefrontEntries(this.shopData, this.state.storefrontSection ?? "standard", actor, "All", "");
     const allSellableItems = actor ? getActorSellableItems(actor) : [];
     const categorySource = this.state.mode === "buy" ? allStorefrontEntries : allSellableItems;
     const categories = ["All", ...new Set(categorySource.map((entry) => this.state.mode === "buy" ? entry.category : getItemCategoryLabel(entry)).filter(Boolean))];
-    const actors = game.user?.isGM ? getPlayerOwnedActors() : getPlayerOwnedActors().filter((a) => a.testUserPermission(game.user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER));
+    const actors = getShopEligibleActors(game.user);
     return {
       ...context,
       sheetHtml: this.renderMainContent({
@@ -419,7 +428,9 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     const emptyListMarkup = state.mode === "buy" ? `<div class="shop-empty-state"><strong>${storefrontEmptyLabel}</strong><p>${storefrontEmptyMessage}</p></div>` : `<div class="shop-empty-state"><strong>No sellable items</strong><p>The selected actor does not currently have items that can be sold here.</p></div>`;
     return `
       <style>
-        .nimble-shop-app{display:flex;flex-direction:column;gap:0.85rem;height:100%;overflow:hidden;color:var(--color-text-light-highlight, #f1e8d5);padding:0.75rem 1rem 1rem;box-sizing:border-box}
+        .nimble-shop-entry-sheet-window{display:flex!important;flex-direction:column!important;min-height:0!important;overflow:hidden!important}
+        .nimble-shop-entry-sheet-window > .nimble-shop-app{flex:1 1 auto;min-height:0;height:auto}
+        .nimble-shop-app{display:flex;flex:1 1 auto;flex-direction:column;gap:0.85rem;min-height:0;height:100%;overflow:hidden;color:var(--color-text-light-highlight, #f1e8d5);padding:0.75rem 1rem 1rem;box-sizing:border-box}
         .nimble-shop-app h2,.nimble-shop-app h3{margin:0}
         .nimble-shop-app header{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,300px);gap:1rem;padding:0.1rem 0 0.35rem;border-bottom:1px solid rgba(255,255,255,.08)}
         .nimble-shop-app header .shopkeeper{font-weight:600;color:#e3cba1}
@@ -432,8 +443,8 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
         .nimble-shop-toolbar label{display:flex;flex-direction:column;gap:0.25rem;font-weight:600}
         .nimble-shop-toolbar input,.nimble-shop-toolbar select{width:100%}
         .nimble-shop-entry,.nimble-shop-entry-sheet-window,.nimble-shop-entry-sheet-app,.window-app.nimble-shop-entry-sheet-app{--shop-pill-gp-bg:rgba(253,201,117,0.92);--shop-pill-gp-border:rgba(253,201,117,0.95);--shop-pill-sp-bg:rgba(188,198,204,0.92);--shop-pill-sp-border:rgba(188,198,204,0.95);--shop-pill-text:#111111}.shop-funds-row{display:flex;gap:0.5rem;flex-wrap:wrap}.shop-currency-stack{display:inline-flex;align-items:center;gap:0.45rem;flex-wrap:wrap}.shop-currency-stack--stacked{display:inline-flex;flex-direction:column;align-items:flex-start;gap:0.35rem}.shop-currency-stack--force-inline{display:inline-flex;flex-direction:row!important;align-items:center!important;gap:0.5rem}.shop-currency-pill{display:inline-flex;align-items:center;gap:0.45rem;min-height:32px;padding:0.32rem 0.7rem;border-radius:999px;border:1px solid transparent;font-size:.82rem;font-weight:700;white-space:nowrap;opacity:1;filter:none;box-shadow:none;color:#111111!important;-webkit-text-fill-color:#111111!important}.shop-currency-pill i,.shop-currency-pill span{color:inherit!important;-webkit-text-fill-color:inherit!important;opacity:1}.shop-currency-pill--gp{border-color:rgba(253,201,117,0.95)!important;background:rgba(253,201,117,0.92)!important;background-color:rgba(253,201,117,0.92)!important;color:#111111!important;box-shadow:0 0 0 1px rgba(253,201,117,.18) inset}.shop-currency-pill--sp{border-color:rgba(188,198,204,0.95)!important;background:rgba(188,198,204,0.92)!important;background-color:rgba(188,198,204,0.92)!important;color:#111111!important;box-shadow:0 0 0 1px rgba(188,198,204,.18) inset}.shop-funds-stack .shop-currency-pill{min-height:38px;padding:0.4rem 0.8rem}.shop-detail-grid .shop-currency-pill,.shop-total-stack .shop-currency-pill,.shop-adjustment-value .shop-currency-pill{opacity:1;filter:none;color:#111111!important;-webkit-text-fill-color:#111111!important}.shop-detail-grid .shop-currency-pill i,.shop-detail-grid .shop-currency-pill span,.shop-total-stack .shop-currency-pill i,.shop-total-stack .shop-currency-pill span,.shop-adjustment-value .shop-currency-pill i,.shop-adjustment-value .shop-currency-pill span{color:#111111!important;-webkit-text-fill-color:#111111!important}
-        .nimble-shop-columns{display:grid;grid-template-columns:minmax(260px,35fr) minmax(420px,65fr);gap:1rem;min-height:0;flex:1;overflow:hidden}
-        .shop-list-panel,.shop-detail-panel{min-height:0;overflow:auto;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:0.75rem;background:rgba(0,0,0,.18)}.shop-list-panel{scrollbar-gutter:stable}.shop-detail-panel{scrollbar-gutter:stable}
+        .nimble-shop-columns{display:grid;grid-template-columns:minmax(260px,35fr) minmax(420px,65fr);grid-template-rows:minmax(0,1fr);gap:1rem;min-height:0;flex:1 1 auto;height:100%;overflow:hidden}
+        .shop-list-panel,.shop-detail-panel{min-height:0;height:100%;max-height:100%;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:0.75rem;background:rgba(0,0,0,.18);box-sizing:border-box}.shop-list-panel{scrollbar-gutter:stable}.shop-detail-panel{scrollbar-gutter:stable}
         .shop-list-stack{display:flex;flex-direction:column;gap:0.55rem;padding-right:0.1rem}
         .shop-list-entry{display:grid;grid-template-columns:40px 1fr;gap:0.55rem;align-items:center;text-align:left;padding:0.5rem 0.6rem;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(255,255,255,.03);min-height:50px;transition:border-color .15s ease, transform .15s ease, background .15s ease}
         .shop-list-entry:hover{border-color:rgba(227,203,161,.45);background:rgba(255,255,255,.05);transform:translateY(-1px)}
@@ -487,8 +498,8 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
             ${getMerchantHeaderMarkup(shop)}
           </div>
           <div class="shop-header-side">
-            <label>Actor<select data-action="select-actor" ${shopClosedForViewer ? "disabled" : ""}>${actorOptions}</select></label>
-            <div class="shop-funds-row">${formatCurrencyPills((Number(funds.gp) || 0) * GP_TO_SP + (Number(funds.sp) || 0), "shop-funds-stack shop-currency-stack--force-inline")}</div>
+            <label>Actor<select data-action="select-actor" ${shopClosedForViewer ? "disabled" : ""}>${actorOptions || '<option value="">No eligible actor</option>'}</select></label>
+            <div class="shop-funds-row">${funds ? formatCurrencyPills(funds.gp * GP_TO_SP + funds.sp, "shop-funds-stack shop-currency-stack--force-inline") : `<span role="status">${context.actor ? "Currency unavailable (requires Nimble 0.11+)" : "No eligible actor selected"}</span>`}</div>
             
           </div>
         </header>
@@ -520,6 +531,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     const mainResult = typeof result === "string" ? result : typeof result?.main === "string" ? result.main : result?.main instanceof HTMLElement ? result.main.outerHTML : "";
     root.innerHTML = mainResult;
     this.bindUi(root);
+    this.syncScrollableLayout(root);
     const listRegion = root.querySelector('[data-region="list"]');
     if (listRegion) listRegion.scrollTop = this._listScrollTop ?? 0;
     const detailRegion = root.querySelector('[data-region="detail"]');
@@ -540,7 +552,95 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
       this._searchFocus = false;
     }
   }
+  syncScrollableLayout(root) {
+    if (!(root instanceof HTMLElement)) return;
+    const app = root.querySelector(".nimble-shop-app");
+    const shell = root.querySelector(".shop-storefront-shell");
+    const columns = root.querySelector(".nimble-shop-columns");
+    const list = root.querySelector('[data-region="list"]');
+    const detail = root.querySelector('[data-region="detail"]');
+    if (!(app instanceof HTMLElement) || !(shell instanceof HTMLElement) || !(columns instanceof HTMLElement)) return;
+
+    // V14's ApplicationV2 content wrapper is the actual height-constrained host.
+    // Make every ancestor in the shop's flex chain shrinkable so the child panes
+    // overflow instead of increasing the overall document height.
+    const host = root.closest(".window-content") ?? root;
+    if (host instanceof HTMLElement) {
+      host.style.setProperty("display", "flex", "important");
+      host.style.setProperty("flex-direction", "column", "important");
+      host.style.setProperty("min-height", "0", "important");
+      host.style.setProperty("overflow", "hidden", "important");
+    }
+    root.style.minHeight = "0";
+    root.style.overflow = "hidden";
+    app.style.minHeight = "0";
+    shell.style.minHeight = "0";
+    columns.style.minHeight = "0";
+    for (const region of [list, detail]) {
+      if (!(region instanceof HTMLElement)) continue;
+      region.style.minHeight = "0";
+      region.style.overflowY = "auto";
+      region.style.overflowX = "hidden";
+    }
+
+    const applyHeight = () => {
+      if (!columns.isConnected) return;
+      const heightHost = host instanceof HTMLElement ? host : root;
+      const hostRect = heightHost.getBoundingClientRect();
+      const columnsRect = columns.getBoundingClientRect();
+      // Leave a small inset for the shop's bottom padding/border. The explicit pixel
+      // height is a fallback for ApplicationV2 themes whose content wrapper does not
+      // propagate a percentage/flex height to custom sheet markup.
+      const available = Math.max(160, Math.floor(hostRect.bottom - columnsRect.top - 12));
+      const next = `${available}px`;
+      if (columns.style.height !== next) {
+        columns.style.height = next;
+        columns.style.maxHeight = next;
+      }
+      for (const region of [list, detail]) {
+        if (!(region instanceof HTMLElement)) continue;
+        region.style.height = "100%";
+        region.style.maxHeight = "100%";
+      }
+    };
+
+    this._shopResizeObserver?.disconnect();
+    this._shopResizeObserver = new ResizeObserver(() => requestAnimationFrame(applyHeight));
+    if (host instanceof HTMLElement) this._shopResizeObserver.observe(host);
+    const windowEl = root.closest(".application");
+    if (windowEl instanceof HTMLElement && windowEl !== host) this._shopResizeObserver.observe(windowEl);
+    requestAnimationFrame(applyHeight);
+  }
+
   bindUi(root) {
+    // Foundry V14 ApplicationV2 tracks declared scrollable regions, but the shop uses
+    // two nested independent panes. Keep a local scroll snapshot as a fallback and
+    // explicitly consume wheel input inside each pane so the outer DocumentSheet does
+    // not intercept it.
+    const bindScrollableRegion = (region, stateKey) => {
+      if (!(region instanceof HTMLElement)) return;
+      region.addEventListener("scroll", () => {
+        this[stateKey] = region.scrollTop;
+      }, { passive: true });
+      region.addEventListener("wheel", (event) => {
+        if (!event.deltaY) return;
+        const lineHeight = Number.parseFloat(getComputedStyle(region).lineHeight) || 16;
+        const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? event.deltaY * lineHeight
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? event.deltaY * Math.max(region.clientHeight, 1)
+            : event.deltaY;
+        const before = region.scrollTop;
+        region.scrollTop += delta;
+        if (region.scrollTop !== before) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }, { passive: false });
+    };
+    bindScrollableRegion(root.querySelector('[data-region="list"]'), "_listScrollTop");
+    bindScrollableRegion(root.querySelector('[data-region="detail"]'), "_detailScrollTop");
+
     root.onclick = async (event) => {
       const target = event.target;
       const actionEl = target?.closest("[data-action]");
@@ -553,13 +653,13 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
         this.state.buyQuantity = 1;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "select-sell-item") {
         this.state.selectedActorItemId = actionEl.dataset.actorItemId ?? null;
         this.state.sellQuantity = 1;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "buy") {
         await this.handleBuy();
       } else if (action === "sell") {
@@ -575,7 +675,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
         this.state.buyQuantity = 1;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       }
     };
     root.onchange = async (event) => {
@@ -588,35 +688,35 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
         this.state.selectedStockEntryId = null;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "select-mode") {
         this.state.mode = target.value === "sell" ? "sell" : "buy";
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "category-filter") {
         this.state.categoryFilter = target.value || "All";
         if (this.state.mode === "buy") this.state.selectedStockEntryId = null;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "sort-mode") {
         this.state.sortMode = normalizeShopSortMode(target.value);
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "buy-quantity") {
         const value = Number(target.value);
         this.state.buyQuantity = Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === "sell-quantity") {
         const value = Number(target.value);
         this.state.sellQuantity = Number.isFinite(value) && value > 0 ? Math.floor(value) : 1;
         this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
         this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       }
     };
     root.oninput = async (event) => {
@@ -629,7 +729,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
       this._searchSelectionEnd = target.selectionEnd ?? this._searchSelectionStart;
       this._listScrollTop = root.querySelector('[data-region="list"]')?.scrollTop ?? 0;
       this._detailScrollTop = root.querySelector('[data-region="detail"]')?.scrollTop ?? 0;
-      await this.render(true);
+      await this.render({ force: true });
     };
   }
   async handleBuy() {
@@ -667,7 +767,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     }
     notifyShopSuccess2(section === "orders" ? getSpecialOrderSuccessMessage(result) : getBuySuccessMessage(result));
     this.normalizeState();
-    await this.render(true);
+    await this.render({ force: true });
   }
   async handleSell() {
     const actor = this.selectedActor;
@@ -694,7 +794,7 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     notifyShopSuccess2(getSellSuccessMessage(result));
     this.state.selectedActorItemId = null;
     this.normalizeState();
-    await this.render(true);
+    await this.render({ force: true });
   }
   async handleToggleShop() {
     if (!game.user?.isGM) return;
@@ -707,11 +807,11 @@ var ShopApp = class _ShopApp extends HandlebarsApplicationMixin(foundry.applicat
     }
     this.shopData = foundry.utils.deepClone(result.data.shopData);
     notifyShopSuccess2(`${this.shopData.shopName} is now ${this.shopData.enabled ? "open" : "closed"}.`);
-    await this.render(true);
+    await this.render({ force: true });
   }
   static async openForEntry(journalEntry, actorId) {
     const app = new _ShopApp(journalEntry, {}, actorId);
-    await app.render(true);
+    await app.render({ force: true });
     return app;
   }
 };

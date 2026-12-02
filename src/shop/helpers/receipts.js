@@ -61,7 +61,7 @@ async function createShopReceipt(kind, payload) {
   const whisper = getShopReceiptWhisperIds(payload.actor ?? null);
   if (!whisper.length) return;
   try {
-    await ChatMessage.create({
+    await foundry.documents.ChatMessage.create({
       content: buildShopReceiptContent(kind, payload),
       whisper,
       speaker: { alias: String(payload.shopName || payload.shopId || "Shop") }

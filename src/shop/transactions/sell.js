@@ -1,4 +1,6 @@
 async function executeSellTransaction(journalEntry, actor, actorItemId, quantity) {
+  const currencyCheck = validateActorShopCurrency(actor);
+  if (!currencyCheck.ok) return currencyCheck;
   const shopData = getShopData(journalEntry);
   if (!shopData) {
     return {

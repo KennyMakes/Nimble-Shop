@@ -1,4 +1,6 @@
 async function executeBuyTransaction(journalEntry, actor, stockEntryId, quantity) {
+  const currencyCheck = validateActorShopCurrency(actor);
+  if (!currencyCheck.ok) return currencyCheck;
   const shopData = getShopData(journalEntry);
   if (!shopData) {
     return {
@@ -140,6 +142,8 @@ async function executeBuyTransaction(journalEntry, actor, stockEntryId, quantity
 }
 
 async function executeHiddenBuyTransaction(journalEntry, actor, stockEntryId, quantity) {
+  const currencyCheck = validateActorShopCurrency(actor);
+  if (!currencyCheck.ok) return currencyCheck;
   const shopData = getShopData(journalEntry);
   if (!shopData) return { ok: false, code: "VALIDATION_FAILED", message: "This journal entry is not configured as a shop.", data: { journalEntryId: journalEntry.id, stockEntryId } };
   const modeCheck = assertShopUsable(shopData, "buy");
@@ -173,6 +177,8 @@ async function executeHiddenBuyTransaction(journalEntry, actor, stockEntryId, qu
   return { ok: true, code: "OK", message: `${actor.name} purchased ${Math.floor(quantity)} ${stockEntry.name} for ${formatNormalizedCurrency(totals.finalTotalSp)}.`, data: { actorId: actor.id, actorName: actor.name, journalEntryId: journalEntry.id, shopId: shopData.shopId, stockEntryId: stockEntry.id, itemName: stockEntry.name, quantity: Math.floor(quantity), finalTotalSp: totals.finalTotalSp } };
 }
 async function executeSpecialOrderTransaction(journalEntry, actor, stockEntryId, quantity) {
+  const currencyCheck = validateActorShopCurrency(actor);
+  if (!currencyCheck.ok) return currencyCheck;
   const shopData = getShopData(journalEntry);
   if (!shopData) return { ok: false, code: "VALIDATION_FAILED", message: "This journal entry is not configured as a shop.", data: { journalEntryId: journalEntry.id, stockEntryId } };
   const modeCheck = assertShopUsable(shopData, "buy");

@@ -10,36 +10,21 @@ function isPlayerOwnedCharacter(actor) {
 function getPlayerOwnedActors() {
   return game.actors.filter((actor) => isPlayerOwnedCharacter(actor));
 }
-function getControlledActorForUser(user) {
-  const controlled = canvas?.tokens?.controlled ?? [];
-  for (const token of controlled) {
+// The storefront and GM relay both resolve world Actors by ID. Keep the list,
+// selected actor and actual transaction target aligned; never use synthetic tokens.
+function getShopEligibleActors(user) {
+  if (!user) return [];
+  return getPlayerOwnedActors().filter(actor => user.isGM || actor.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER));
+}
+function resolveEligibleActorForUser(user, requestedId = null) {
+  const actors = getShopEligibleActors(user);
+  const requested = actors.find(actor => actor.id === requestedId);
+  if (requested) return requested;
+  for (const token of globalThis.canvas?.tokens?.controlled ?? []) {
     const actor = token.actor;
-    if (!actor) continue;
-    if (actor.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER)) {
-      return actor;
-    }
+    if (!actor || actor.isToken) continue;
+    const match = actors.find(candidate => candidate.id === actor.id);
+    if (match) return match;
   }
-  return null;
+  return actors.find(actor => actor.getFlag(SHOP_MODULE_ID, "preferredShopActor") === true) ?? actors[0] ?? null;
 }
-function resolveEligibleActorForUser(user) {
-  const controlled = getControlledActorForUser(user);
-  if (controlled) return controlled;
-  if (user.isGM) {
-    const playerOwnedActors = getPlayerOwnedActors();
-    return playerOwnedActors[0] ?? null;
-  }
-  const ownedCharacters = game.actors.filter((actor) => {
-    return actor.type === "character" && actor.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER);
-  });
-  if (ownedCharacters.length === 1) {
-    return ownedCharacters[0];
-  }
-  if (ownedCharacters.length > 1) {
-    const primary = ownedCharacters.find(
-      (actor) => actor.getFlag(SHOP_MODULE_ID, "preferredShopActor") === true
-    );
-    return primary ?? ownedCharacters[0];
-  }
-  return null;
-}
-

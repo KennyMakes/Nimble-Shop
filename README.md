@@ -1,6 +1,6 @@
 # Nimble Shop
 
-A journal-backed storefront module for the **Nimble** system in **Foundry Virtual Tabletop v13**.
+A journal-backed storefront module for the **Nimble** system in **Foundry Virtual Tabletop v14**.
 <img width="979" height="763" alt="Standard Shop View" src="https://github.com/user-attachments/assets/5adee26d-25a2-4c4f-8260-8ac21594896b" />
 Nimble Shop turns a journal entry into a working in-game shop with GM-managed stock, player buying and selling, hidden inventory, custom orders, presets, and optional till-based economy controls.
 
@@ -39,9 +39,11 @@ Nimble Shop gives GMs a reusable storefront workflow inside Foundry:
 
 ## Requirements
 
-- **Foundry Virtual Tabletop v13**
-- **Nimble system 0.7.0 or newer**
+- **Foundry Virtual Tabletop v14**
+- **Nimble system 0.11.0 or newer**
 - **At least one active GM connected** for player-side transactions
+
+Current public release: **v0.2.5**, live-tested by the maintainer on Foundry 14.367 and Nimble 0.11.1. Earlier Foundry or Nimble versions are not supported by this release. Shop pricing uses GP/SP and leaves CP untouched.
 
 ---
 
@@ -56,7 +58,7 @@ https://github.com/KennyMakes/Nimble-Shop/releases/latest/download/module.json
 
 ### Manual installation
 1. Download `nimble-shop.zip` from the latest GitHub release.
-2. Extract it into your Foundry `Data/modules/` directory.
+2. Extract it into `Data/modules/nimble-shop/` (the `module.json` must be directly inside that folder).
 3. Enable **Nimble Shop** in your world.
 
 ---
@@ -103,7 +105,6 @@ Use the editor to set up:
 ### 5. Add stock
 Populate the shop with items and pricing.
 <img width="888" height="877" alt="Shop Editor - Stock Table" src="https://github.com/user-attachments/assets/8f669617-22d1-478a-9aa4-ee3064bbe4ca" />
-
 
 ### 6. Test as a player
 Open the storefront from a player account and verify:
@@ -157,7 +158,8 @@ This is optional and can be left off for a simpler storefront experience.
 
 - Shop data is stored on the journal entry.
 - Player transactions may be routed through a GM relay when direct writes are not available to the player.
-- This release is focused on Nimble storefront workflows inside Foundry v13.
+- This release is focused on Nimble storefront workflows inside Foundry v14.
+- For currency troubleshooting, run `game.nimbleShop.shop.inspectCurrency(actorId)` in the console (read-only; use the actor's ID).
 
 ---
 
@@ -165,7 +167,8 @@ This is optional and can be left off for a simpler storefront experience.
 
 - An active GM is recommended for live player transactions.
 - This module is designed specifically for **Nimble** and is not system-agnostic.
-- This first public release focuses on core shop workflows rather than broader economy automation outside the storefront.
+- The module focuses on shop workflows rather than broader economy automation outside the storefront.
+- Current prices are GP/SP based; copper is not used in payments.
 ---
 
 ## Development workflow
@@ -187,7 +190,7 @@ This command rebuilds `scripts/init.js` from `build-manifest.json` and the files
 
 ```bash
 npm run build:check
+node --test tests/*.test.mjs
 ```
 
-This rebuilds and fails if `scripts/init.js` is out of date.
-
+The first command rebuilds and fails if `scripts/init.js` is out of date. The second runs simulated currency and actor-selection tests; live Foundry testing remains necessary before releasing new versions.

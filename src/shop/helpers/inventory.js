@@ -59,7 +59,14 @@ function getActorSellableItemsFiltered(actor, categoryFilter, searchText) {
   });
 }
 function buildPurchasedItemData(stockEntry, quantity) {
-  const snapshot = foundry.utils.deepClone(stockEntry.itemSnapshot);
+  const snapshot = foundry.utils.deepClone(stockEntry.itemSnapshot ?? {});
+  // Stored shop snapshots can originate from a world Item or Compendium Item.
+  // Do not carry source document identity/database metadata into a new embedded Item.
+  delete snapshot._id;
+  delete snapshot.folder;
+  delete snapshot.sort;
+  delete snapshot.ownership;
+  delete snapshot._stats;
   return setItemQuantity(snapshot, quantity);
 }
 function findMatchingOwnedStack(actor, itemData) {

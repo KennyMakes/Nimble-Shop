@@ -1,27 +1,42 @@
-var CURRENCY_PATHS = {
-  gp: "system.currency.gp.value",
-  sp: "system.currency.sp.value"
-};
-function readNumeric(obj, path) {
-  const value = foundry.utils.getProperty(obj, path);
-  return Number.isFinite(value) ? Number(value) : 0;
+// Nimble 0.11+ exposes numeric denomination fields directly on the actor DataModel.
+// Direct access also works when Foundry exposes system data through prototype getters.
+function readActorCurrency(actor, denomination) {
+  const value = actor?.system?.currency?.[denomination];
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
-function buildCurrencyUpdate(totalSp) {
-  const { gp, sp } = spToGpSp(totalSp);
-  return {
-    [CURRENCY_PATHS.gp]: gp,
-    [CURRENCY_PATHS.sp]: sp
+function actorHasShopCurrency(actor) {
+  return readActorCurrency(actor, "gp") !== null && readActorCurrency(actor, "sp") !== null;
+}
+function validateActorShopCurrency(actor) {
+  return actorHasShopCurrency(actor) ? { ok: true } : {
+    ok: false,
+    code: "VALIDATION_FAILED",
+    message: `${actor?.name ?? "Actor"} does not expose supported GP/SP currency fields. No transaction was performed.`,
+    data: { actorId: actor?.id }
   };
 }
+function buildCurrencyUpdate(actor, totalSp) {
+  if (!actorHasShopCurrency(actor)) throw new Error("Unsupported actor GP/SP currency schema; Nimble 0.11 or newer is required.");
+  const { gp, sp } = spToGpSp(totalSp);
+  // Copper is intentionally untouched: shop prices and payments use GP/SP.
+  return { "system.currency.gp": gp, "system.currency.sp": sp };
+}
+async function persistActorShopCurrency(actor, totalSp) {
+  const expected = spToGpSp(totalSp);
+  await actor.update(buildCurrencyUpdate(actor, totalSp));
+  const actual = actorFundsToGpSp(actor);
+  if (!actorHasShopCurrency(actor) || actual.gp !== expected.gp || actual.sp !== expected.sp) {
+    throw new Error(`GP/SP update did not persist for ${actor.name}. Expected ${expected.gp} GP ${expected.sp} SP; found ${actual.gp} GP ${actual.sp} SP.`);
+  }
+}
 function actorFundsToSp(actor) {
-  const gp = readNumeric(actor, CURRENCY_PATHS.gp);
-  const sp = readNumeric(actor, CURRENCY_PATHS.sp);
+  const { gp, sp } = actorFundsToGpSp(actor);
   return gp * GP_TO_SP + sp;
 }
 function actorFundsToGpSp(actor) {
   return {
-    gp: readNumeric(actor, CURRENCY_PATHS.gp),
-    sp: readNumeric(actor, CURRENCY_PATHS.sp)
+    gp: readActorCurrency(actor, "gp") ?? 0,
+    sp: readActorCurrency(actor, "sp") ?? 0
   };
 }
 function spToGpSp(totalSp) {
@@ -62,7 +77,7 @@ function parseNormalizedCurrencyInput(value, fallback = 0) {
   if (Number.isFinite(numeric)) return Math.max(0, Math.round(numeric * GP_TO_SP));
   let totalSp = 0;
   let matched = false;
-  const pattern = /(\d+(?:\.\d+)?)\s*(gp|sp)/gi;
+  const pattern = /(\d+(?:\.\d+)?)\s*(gp|sp)\b/gi;
   for (const match of raw.matchAll(pattern)) {
     matched = true;
     const amount = Number(match[1]);
@@ -72,10 +87,12 @@ function parseNormalizedCurrencyInput(value, fallback = 0) {
   return matched ? Math.max(0, totalSp) : fallbackSp;
 }
 function canAfford(actor, costSp) {
-  if (!Number.isFinite(costSp) || costSp < 0) return false;
+  if (!actorHasShopCurrency(actor) || !Number.isFinite(costSp) || costSp < 0) return false;
   return actorFundsToSp(actor) >= Math.floor(costSp);
 }
 async function subtractFunds(actor, costSp) {
+  const validation = validateActorShopCurrency(actor);
+  if (!validation.ok) return validation;
   const normalizedCost = Math.max(0, Math.floor(costSp));
   const currentTotalSp = actorFundsToSp(actor);
   if (currentTotalSp < normalizedCost) {
@@ -93,7 +110,7 @@ async function subtractFunds(actor, costSp) {
   const remainingSp = currentTotalSp - normalizedCost;
   const { gp, sp } = spToGpSp(remainingSp);
   try {
-    await actor.update(buildCurrencyUpdate(remainingSp));
+    await persistActorShopCurrency(actor, remainingSp);
     return {
       ok: true,
       code: "OK",
@@ -119,12 +136,14 @@ async function subtractFunds(actor, costSp) {
   }
 }
 async function addFunds(actor, amountSp) {
+  const validation = validateActorShopCurrency(actor);
+  if (!validation.ok) return validation;
   const normalizedAmount = Math.max(0, Math.floor(amountSp));
   const currentTotalSp = actorFundsToSp(actor);
   const newTotalSp = currentTotalSp + normalizedAmount;
   const { gp, sp } = spToGpSp(newTotalSp);
   try {
-    await actor.update(buildCurrencyUpdate(newTotalSp));
+    await persistActorShopCurrency(actor, newTotalSp);
     return {
       ok: true,
       code: "OK",

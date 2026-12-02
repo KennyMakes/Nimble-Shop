@@ -129,7 +129,7 @@ function priceDataToSp(price) {
 async function resolveShopSourceItem(sourceUuid) {
   if (!sourceUuid) return null;
   try {
-    const doc = await fromUuid(sourceUuid);
+    const doc = await foundry.utils.fromUuid(sourceUuid);
     return doc && doc.documentName === "Item" ? doc : null;
   } catch (_err) {
     return null;
@@ -364,10 +364,6 @@ var ShopCompendiumImportDialog = class _ShopCompendiumImportDialog extends found
       this._searchFocus = false;
     }
   }
-  _attachPartListeners(partId, htmlElement, options) {
-    super._attachPartListeners(partId, htmlElement, options);
-    this._bindUi(htmlElement);
-  }
   _bindUi(htmlElement) {
     const host = htmlElement.querySelector('.nimble-shop-import') ?? htmlElement;
     if (!host || host.dataset.bound === 'true') return;
@@ -381,7 +377,7 @@ var ShopCompendiumImportDialog = class _ShopCompendiumImportDialog extends found
         if (uuid) {
           this.selected.has(uuid) ? this.selected.delete(uuid) : this.selected.add(uuid);
           this._scrollTop = host.querySelector('[data-import-scroll]')?.scrollTop ?? 0;
-          await this.render(true);
+          await this.render({ force: true });
         }
         return;
       }
@@ -390,11 +386,11 @@ var ShopCompendiumImportDialog = class _ShopCompendiumImportDialog extends found
         const context = await this._prepareContext();
         for (const item of context.visibleItems) this.selected.add(item.uuid);
         this._scrollTop = host.querySelector('[data-import-scroll]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === 'clear-selection') {
         this.selected.clear();
         this._scrollTop = host.querySelector('[data-import-scroll]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === 'import-selected') {
         const uuids = Array.from(this.selected);
         const docs = [];
@@ -415,12 +411,12 @@ var ShopCompendiumImportDialog = class _ShopCompendiumImportDialog extends found
         this.mode = target.value;
         this.selected.clear();
         this._scrollTop = host.querySelector('[data-import-scroll]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       } else if (action === 'pack-select') {
         this.selectedPack = target.value;
         this.selected.clear();
         this._scrollTop = host.querySelector('[data-import-scroll]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       }
     });
     host.addEventListener('input', async (event) => {
@@ -433,7 +429,7 @@ var ShopCompendiumImportDialog = class _ShopCompendiumImportDialog extends found
         this._searchSelectionStart = target.selectionStart ?? String(target.value ?? "").length;
         this._searchSelectionEnd = target.selectionEnd ?? this._searchSelectionStart;
         this._scrollTop = host.querySelector('[data-import-scroll]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
       }
     });
   }
@@ -448,7 +444,7 @@ var ShopCompendiumImportDialog = class _ShopCompendiumImportDialog extends found
   static async prompt() {
     return await new Promise(async (resolve) => {
       const app = new _ShopCompendiumImportDialog({ resolveImport: (docs) => resolve(docs) });
-      await app.render(true);
+      await app.render({ force: true });
     });
   }
 };
@@ -788,7 +784,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
       else return;
       if (!["manage-presets"].includes(action)) this.markDirty();
       this._scrollTop = root.querySelector('[data-editor-scroll]')?.scrollTop ?? 0;
-      await this.render(true);
+      await this.render({ force: true });
     });
     root.addEventListener("input", (event) => {
       const target = event.target;
@@ -801,7 +797,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
       if (target.dataset.action === "set-table-sort") {
         this.tableSorts[target.dataset.tableKind || "stock"] = normalizeShopSortMode(target.value);
         this._scrollTop = root.querySelector('[data-editor-scroll]')?.scrollTop ?? 0;
-        await this.render(true);
+        await this.render({ force: true });
         return;
       }
       if (target.closest("form")) this.markDirty();
@@ -941,7 +937,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
   async handleResetStock() {
     const DialogV2 = foundry?.applications?.api?.DialogV2;
     const confirmContent = `<section style="display:grid; gap:0.75rem;"><p style="margin:0;">Reset all current stock values back to their default stock amounts in the editor?</p><p style="margin:0;"><em>This does not save until you press Save Shop.</em></p></section>`;
-    const confirmed = DialogV2 ? await DialogV2.confirm({ window: { title: "Reset Stock?" }, content: confirmContent, modal: true, rejectClose: false, ok: { label: "Yes", icon: "fa-solid fa-check" }, cancel: { label: "No", icon: "fa-solid fa-xmark" } }) : await Dialog.confirm({ title: "Reset Stock?", content: confirmContent });
+    const confirmed = await DialogV2.confirm({ window: { title: "Reset Stock?" }, content: confirmContent, modal: true, rejectClose: false, ok: { label: "Yes", icon: "fa-solid fa-check" }, cancel: { label: "No", icon: "fa-solid fa-xmark" } });
     if (!confirmed) return;
     if (isRealisticEconomyEnabled()) {
       const percent = getRestockCostPercent();
@@ -1039,7 +1035,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
     presets.push(preset);
     await savePresetLibrary(presets);
     notifyEditorInfo(`Saved preset — ${preset.name}.`);
-    await this.render(true);
+    await this.render({ force: true });
   }
   async handleApplyPreset() {
     const presets = getPresetLibrary();
@@ -1073,7 +1069,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
     }
     const DialogV2 = foundry?.applications?.api?.DialogV2;
     const confirmContent = `<section style="display:grid; gap:0.6rem;"><p style="margin:0;">Apply <strong>${foundry.utils.escapeHTML(preset.name)}</strong> to this shop?</p><p style="margin:0; opacity:0.8;"><em>This replaces the reusable shop setup on this page, but does not carry over till balances or order history.</em></p></section>`;
-    const confirmed = DialogV2 ? await DialogV2.confirm({ window: { title: "Apply Preset?", resizable: false }, position: { width: 480 }, content: confirmContent, modal: true, rejectClose: false, ok: { label: "Apply", icon: "fa-solid fa-check" }, cancel: { label: "Cancel", icon: "fa-solid fa-xmark" } }) : await Dialog.confirm({ title: "Apply Preset?", content: confirmContent });
+    const confirmed = await DialogV2.confirm({ window: { title: "Apply Preset?", resizable: false }, position: { width: 480 }, content: confirmContent, modal: true, rejectClose: false, ok: { label: "Apply", icon: "fa-solid fa-check" }, cancel: { label: "Cancel", icon: "fa-solid fa-xmark" } });
     if (!confirmed) return;
     const current = ensureShopDefaults(this.shopData);
     const nextShopData = buildShopFromPreset(current, preset);
@@ -1088,7 +1084,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
     }
     this.shopData = cloneShopData(persistResult.data.shopData);
     notifyEditorInfo(`Applied preset — ${preset.name}.`);
-    await this.render(true);
+    await this.render({ force: true });
   }
   async handleManagePresets() {
     const presets = getPresetLibrary();
@@ -1136,7 +1132,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
       }
       this.shopData = cloneShopData(persistResult.data.shopData);
       notifyEditorInfo(`Applied preset — ${preset.name}.`);
-      await this.render(true);
+      await this.render({ force: true });
       return;
     }
     if (result.action === "rename") {
@@ -1298,7 +1294,7 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
     this.shopData.orderManagement = ensureOrderManagementDefaults(this.shopData.orderManagement);
     this.isDirty = false;
     notifyEditorInfo("Shop changes saved.");
-    await this.render(true);
+    await this.render({ force: true });
   }
   async close(options) {
     if (!this.isDirty) return super.close(options);
@@ -1331,14 +1327,14 @@ var ShopGmEditor = class _ShopGmEditor extends foundry.applications.api.Handleba
       if (choice === "discard") { this.isDirty = false; return super.close(options); }
       return this;
     }
-    const fallback = await Dialog.confirm({ title: "Unsaved Changes", content });
-    if (!fallback) return this;
-    this.isDirty = false;
-    return super.close(options);
+    // Foundry V14 always provides DialogV2. If that API is unavailable, preserve the
+    // editor rather than silently discarding unsaved shop changes.
+    ui.notifications?.error("Nimble Shop could not open the V14 confirmation dialog.");
+    return this;
   }
   static async openForEntry(journalEntry) {
     const app = new _ShopGmEditor(journalEntry);
-    await app.render(true);
+    await app.render({ force: true });
     return app;
   }
 };

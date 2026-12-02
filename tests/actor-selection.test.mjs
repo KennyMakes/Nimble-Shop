@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const gm={id:'gm',isGM:true}; const player={id:'p',isGM:false}; const other={id:'o',isGM:false};
+const actor=(id,owner,extra={})=>({id,name:id,type:'character',testUserPermission:u=>u.isGM||u.id===owner,getFlag:()=>false,...extra});
+const galen=actor('galen','p',{system:{currency:{gp:188,sp:9,cp:3}}}); const rival=actor('rival','o'); const npc=actor('npc','gm',{type:'npc'});
+const game={actors:[galen,rival,npc],users:[gm,player,other],user:gm}; const canvas={tokens:{controlled:[]}};
+const ctx=vm.createContext({game,canvas,CONST:{DOCUMENT_OWNERSHIP_LEVELS:{OWNER:3}},SHOP_MODULE_ID:'nimble-shop',GP_TO_SP:10,console,foundry:{utils:{getProperty(){throw Error('No generic currency read');}}}});
+for(const f of ['helpers/actors.js','helpers/currency.js','api/shopApi.js'])vm.runInContext(readFileSync(new URL('../src/shop/'+f,import.meta.url),'utf8'),ctx);
+test('GM controlled NPC cannot become hidden selection',()=>{game.user=gm;canvas.tokens.controlled=[{actor:npc}];assert.equal(ctx.resolveEligibleActorForUser(gm),galen);});
+test('synthetic token does not override world actor selection',()=>{canvas.tokens.controlled=[{actor:actor('rival','o',{isToken:true})}];assert.equal(ctx.resolveEligibleActorForUser(gm),galen);});
+test('explicit eligible selection and player ownership',()=>{assert.equal(ctx.resolveEligibleActorForUser(gm,'rival'),rival);assert.equal(ctx.resolveEligibleActorForUser(player,'rival'),galen);});
+test('diagnostic matches Galen and respects ownership',()=>{game.user=player;assert.equal(ctx.inspectCurrency('galen').totalSp,1889);assert.equal(ctx.inspectCurrency('galen').balance.gp,188);assert.equal(ctx.inspectCurrency('rival').ok,false);});
